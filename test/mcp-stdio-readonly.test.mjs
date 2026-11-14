@@ -128,7 +128,7 @@ test("pipelined requests preserve response order", async () => {
   } finally { app.close(); }
 });
 
-test("exact byte-limit JSON accepts LF, CRLF and CRLF split across chunks", async () => {
+test("stdio accepts exact byte-limit JSON LF and CRLF framing", async () => {
   const app = start();
   try {
     const request = JSON.stringify(init());
@@ -138,6 +138,8 @@ test("exact byte-limit JSON accepts LF, CRLF and CRLF split across chunks", asyn
     assert.equal((await app.read()).result.protocolVersion, "2025-06-18");
     app.child.stdin.write(padded + "\r\n");
     assert.equal((await app.read()).result.protocolVersion, "2025-06-18");
+    // Separate parent writes may be coalesced by the OS. Guaranteed chunk-split
+    // behavior is asserted directly in stdio-line-framer.test.mjs.
     app.child.stdin.write(padded + "\r");
     app.child.stdin.write("\n");
     assert.equal((await app.read()).result.protocolVersion, "2025-06-18");
