@@ -39,3 +39,28 @@ test("multiple frames in one chunk and one frame across chunks", () => {
   framer.push(Buffer.from("D\n"));
   assert.deepEqual(lines, ["A", "B", "CD"]);
 });
+
+test("one-byte chunks remain correct at maximum capacity without quadratic prefix copying", () => {
+  const { framer, lines, errors } = harness();
+  const frame = Buffer.from("x".repeat(65536) + "\r\n");
+  for (let i = 0; i < frame.length; i++) framer.push(frame.subarray(i, i + 1));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(lines, ["x".repeat(65536)]);
+  framer.push(Buffer.from("OK\n"));
+  assert.equal(lines[0].length, 65536);
+  assert.equal(lines[1], "OK");
+});
+test("completed buffers remain stable after subsequent input overwrites work area", () => {
+  const bytes = [];
+  const framer = createLineFramer({ maxLine: 8, onLine: v => bytes.push(v), onError: () => {} });
+  framer.push(Buffer.from("FIRST\n"));
+  framer.push(Buffer.from("NEXT\n"));
+  assert.deepEqual(bytes.map(x => x.toString("utf8")), ["FIRST", "NEXT"]);
+});
+test("an over-limit CR not followed by LF is rejected without reporting line content", () => {
+  const { framer, lines, errors } = harness(8);
+  framer.push(Buffer.from("12345678\r"));
+  framer.push(Buffer.from("X\nOK\n"));
+  assert.deepEqual(errors, ["Message too large"]);
+  assert.deepEqual(lines, ["OK"]);
+});
