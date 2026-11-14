@@ -1,36 +1,40 @@
 // Deterministic bounded stdio line framing. Input bytes are not commands.
+// One bounded allocation per framer; do not repeatedly copy growing prefixes.
 export function createLineFramer({ maxLine, onLine, onError }) {
-  if (!Number.isSafeInteger(maxLine) || maxLine < 1 ||
+  if (!Number.isSafeInteger(maxLine) || maxLine < 1 || maxLine >= 2 ** 31 ||
       typeof onLine !== "function" || typeof onError !== "function") {
     throw new TypeError("Invalid line framer configuration");
   }
-  let incoming = Buffer.alloc(0);
+  // One extra byte is reserved for an optional CR immediately before LF.
+  const buffer = Buffer.allocUnsafe(maxLine + 1);
+  let used = 0;
   let discarding = false;
   return Object.freeze({
     push(chunk) {
       if (!Buffer.isBuffer(chunk)) throw new TypeError("Expected Buffer");
       let offset = 0;
       while (offset < chunk.length) {
-        const end = chunk.indexOf(10, offset);
-        const limit = end === -1 ? chunk.length : end;
-        const part = chunk.subarray(offset, limit);
+        const newline = chunk.indexOf(10, offset);
+        const end = newline === -1 ? chunk.length : newline;
+        const segmentLength = end - offset;
         if (!discarding) {
-          if (incoming.length + part.length > maxLine + 1) {
-            incoming = Buffer.alloc(0);
+          if (segmentLength > buffer.length - used) {
             discarding = true;
+            used = 0;
             onError("Message too large");
           } else {
-            incoming = Buffer.concat([incoming, part]);
+            chunk.copy(buffer, used, offset, end);
+            used += segmentLength;
           }
         }
-        offset = end === -1 ? chunk.length : end + 1;
-        if (end !== -1) {
+        offset = newline === -1 ? chunk.length : newline + 1;
+        if (newline !== -1) {
           if (!discarding) {
-            const line = incoming.at(-1) === 13 ? incoming.subarray(0, -1) : incoming;
-            if (line.length > maxLine) onError("Message too large");
-            else onLine(line);
+            const length = used && buffer[used - 1] === 13 ? used - 1 : used;
+            if (length > maxLine) onError("Message too large");
+            else onLine(Buffer.from(buffer.subarray(0, length)));
           }
-          incoming = Buffer.alloc(0);
+          used = 0;
           discarding = false;
         }
       }
